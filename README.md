@@ -6,7 +6,9 @@ Some notes on supporting the hardware on mainline Linux / Debian.
 
 Enter with Ctrl-F12. Other keys seem to be disabled.
 
-Disable watchdog before installing Debian, 
+Disable watchdog before installing Debian, otherwise the system will reboot after a few minutes.
+
+Secure Boot starts off disabled, and trying to enable got the BIOS locked in an odd state, resetting to defaults got it back out.
 
 ## Re-enabling watchdog
 
