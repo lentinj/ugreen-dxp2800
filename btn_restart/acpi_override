@@ -1,0 +1,23 @@
+#!/bin/sh
+# Hacked together equivalent of acpi-override-initramfs package
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+SRC=/var/lib/acpi-override
+/etc/initramfs-tools/acpi
+ls "$SRC"/*.aml >/dev/null 2>&1 || exit 0
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# Kernel scans the early cpio for tables at this path
+mkdir -p "$TMP/root/kernel/firmware/acpi"
+cp "$SRC"/*.aml "$TMP/root/kernel/firmware/acpi/"
+
+(cd "$TMP/root" && find kernel | cpio -H newc -o --quiet) > "$TMP/acpi.cpio"
+prepend_earlyinitramfs "$TMP/acpi.cpio"

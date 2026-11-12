@@ -59,12 +59,27 @@ A regular ACPI power button.
 ### Reset pin
 
 Originally supported by `ug_gpio_btn`, which polled the GPIO controller directly.
+
+Compiling `btn_restart/btn_restart.asl` will add it as a `KEY_RESTART`, managed by systemd-logind:
+
+```sh
+iasl btn_restart/btn_restart.asl
+mkdir -p /var/lib/acpi-override/
+cp btn_restart/btn_restart.aml /var/lib/acpi-override/
+# NB: Ideally we'd do "apt install acpi-override-initramfs" instead, but this does the same
+cp btn_restart/acpi_override /etc/initramfs-tools/hooks/acpi_override
+update-initramfs -k all -u
+```
+
 It's state can be seen without any extra driver (`0x44000102` for released, `0x44000100` for pressed):
 
 ```sh
 # grep GPPC_D_17 /sys/kernel/debug/pinctrl/INTC1057:00/pins
 pin 136 (GPPC_D_17) 209:INTC1057:00 GPIO 0x44000102 0x00000051 0x00000000 [LOCKED full, ACPI]
 ```
+
+Note that the firmware disables all interrupts for this pin, and this configuration is locked at this point.
+So we have to use polling to enable the key.
 
 ### Tamper switch under hatch
 
