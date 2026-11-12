@@ -50,6 +50,26 @@ options it87 force_id=0x8622
 EOF
 ```
 
+## Buttons
+
+### Power
+
+A regular ACPI power button.
+
+### Reset pin
+
+Originally supported by `ug_gpio_btn`, which polled the GPIO controller directly.
+It's state can be seen without any extra driver (`0x44000102` for released, `0x44000100` for pressed):
+
+```sh
+# grep GPPC_D_17 /sys/kernel/debug/pinctrl/INTC1057:00/pins
+pin 136 (GPPC_D_17) 209:INTC1057:00 GPIO 0x44000102 0x00000051 0x00000000 [LOCKED full, ACPI]
+```
+
+### Tamper switch under hatch
+
+Unknown, maye superIO chip?
+
 ## LEDs
 
 ```
