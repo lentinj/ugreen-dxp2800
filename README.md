@@ -26,29 +26,116 @@ blacklist iTCO_wdt
 EOF
 ```
 
-You also need the watchdog package:
+Then configure systemd to use the watchdog:
 
 ```
-apt install watchdog
+cat <<EOF >> /etc/systemd/system.conf
+WatchdogDevice=/dev/watchdog0
+RuntimeWatchdogSec=60
+RebootWatchdogSec=10min
+EOF
+```
+
+## Serial port
+
+The serial port is on J1, an unpopulated 0.1" surface-mount header underneath the RAM hatch. The pins are, from the little arrow:
+
+    |>  TX /  RX / GND
+
+Note: You can reinstate the header, but when connected the hatch won't close.
+Soldering an adaptor may make for a neater job.
+
+The serial port shows up at ``/dev/ttyS0``.
+
+### Enabling a getty using systemd
+
+```
+systemctl enable getty@ttyS0
+systemctl start getty@ttyS0
+```
+
+### Enabling serial console in GRUB
+
+Add the following to ``/etc/default/grub``:
+
+```
+GRUB_CMDLINE_LINUX_DEFAULT="console=ttyS0,115200"
+GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
+GRUB_TERMINAL_INPUT="console serial"
+GRUB_TERMINAL_OUTPUT="gfxterm serial"
+```
+
+### Enabling a UEFI shell over serial
+
+First, install the shell:
+
+```
+apt install efi-shell-x64
+update-grub
+```
+
+Build `TerminalDxe.inf`:
+
+```
+git clone https://github.com/tianocore/edk2
+cd edk2
+git submodule --init update
+make -C BaseTools
+. edksetup.sh BaseTools
+. edksetup.sh
+build -t GCC -a X64 -p MdeModulePkg/MdeModulePkg.dsc
+build -t GCC -a X64 -b RELEASE \
+  -p MdeModulePkg/MdeModulePkg.dsc \
+  -m MdeModulePkg/Universal/Console/TerminalDxe/TerminalDxe.inf \
+  --pcd gEfiMdePkgTokenSpaceGuid.PcdDefaultTerminalType=4
+```
+
+Copy to the EFI partition and load on startup:
+
+```
+cp ./Build/MdeModule/RELEASE_GCC/X64/TerminalDxe.efi /boot/efi/TerminalDxe.efi
+cat <<EOF > /boot/efi/startup.nsh
+load fs1:\TerminalDxe.efi
+connect -r
+mode 80 25
+EOF
 ```
 
 ## Hardware monitoring
 
-The IT8613 chip manages hardware monitoring, but there isn't a direct driver.
-Arguably trying to have one is a bad plan, as you run the risk of talking to the hardware at the same time as the BIOS.
-
-If you're feeling brave, you can at least enable some reads by forcing the driver to load:
+The IT8613 chip manages hardware monitoring:
 
 ```
 cat <<EOF > /etc/modules-load.d/ugreen-hwmon.conf
 it87
+# NB: creates a hwmon device for all hard drives
+drivetemp
 EOF
 
 cat <<EOF > /etc/modprobe.d/ugreen-hwmon.conf
 # The IT8613 is roughly like an 8622, so long as you're just reading temps/fan speed
+# NB: Kernel 7.4 onwards supports IT8613E, so this won't be necessary at some point
 options it87 force_id=0x8622
 EOF
 ```
+
+### Fan speed control
+
+By default the fan speed is automatically managed, based on the CPU temperature.
+We need to manually control it based on HDD temp.
+
+```
+# Manual control
+echo 1 > /sys/class/hwmon/hwmon2/pwm3_enable
+
+# Full speed ahead
+echo 255 > /sys/class/hwmon/hwmon2/pwm3
+
+# Return to automatic control
+echo 2 > /sys/class/hwmon/hwmon2/pwm3_enable
+```
+
+The Ugreen module `ug_it86x-sio.ko` read fan speeds, as well as setting power-on AC state, see `acpower.py`.
 
 ## Buttons
 
@@ -57,8 +144,6 @@ EOF
 A regular ACPI power button.
 
 ### Reset pin
-
-Originally supported by `ug_gpio_btn`, which polled the GPIO controller directly.
 
 Compiling `btn_restart/btn_restart.asl` will add it as a `KEY_RESTART`, managed by systemd-logind:
 
@@ -81,11 +166,12 @@ pin 136 (GPPC_D_17) 209:INTC1057:00 GPIO 0x44000102 0x00000051 0x00000000 [LOCKE
 Note that the firmware disables all interrupts for this pin, and this configuration is locked at this point.
 So we have to use polling to enable the key.
 
-### Tamper switch under hatch
-
-Unknown, maye superIO chip?
+The Ugreen module `ug_gpio_btn` polled the GPIO controller directly,
+it also managed `GPPC_F_16`, probably the power button.
 
 ## LEDs
+
+The LEDs are driven by an I2C device supported by https://github.com/miskcoo/ugreen_leds_controller.
 
 ```
 cat <<EOF > /etc/modules-load.d/ugreen-i2c.conf
@@ -103,79 +189,34 @@ The LEDs are, in order power / netdev / disk1 / disk2:
 ./ugreen_leds_cli disk2 -on -color 255 0 255
 ```
 
-The kernel module can be installed with:
+## Speaker
+
+There's a PC speaker which can be beeped with the `beep` command.
+It doesn't seem capable of varying the pitch, just duration:
 
 ```
-wget https://github.com/miskcoo/ugreen_leds_controller/releases/download/v0.3/led-ugreen-dkms_0.3_amd64.deb
-apt install dkms linux-headers-amd64
-dpkg -i led-ugreen-dkms_0.3_amd64.deb
-apt-get --fix-broken install
+beep -l 100
 ```
 
-A pared down setup since I'm not that interested in all the stuff the utils module can do:
+The Ugreen module `ug_sataio_beep` manages this normally, but beyond some helpers for rapid fire beeps doesn't do anything `beep` can't do.
 
-```
-curl https://raw.githubusercontent.com/miskcoo/ugreen_leds_controller/20d158da863c56b15efdc925277465da91d36f6a/scripts/ugreen-probe-leds > /usr/local/sbin/ugreen-probe-leds
-chmod a+x /usr/local/sbin/ugreen-probe-leds
+## SATA bay enable / disable
 
-cat <<EOF > /usr/local/sbin/ugreen-init-leds
-#!/bin/sh
-set -eu
+Drive status can be read/set with GPIO pins:
 
-/usr/local/sbin/ugreen-init-leds
+```sh
+# 299/active --> ata1/left inserted
+# 300/active --> ata2/right inserted
+gpioget -c 0 --as-is 299 300
 
-echo 255 > /sys/class/leds/power/brightness
-echo "20 255 20" > /sys/class/leds/power/color
+# Power off ata1
+gpioset -c 0 205=1
 
-echo 0 > /sys/class/leds/disk1/brightness
-echo 0 > /sys/class/leds/disk2/brightness
-echo 0 > /sys/class/leds/netdev/brightness
-EOF
-chmod a+x /usr/local/sbin/ugreen-init-leds
-
-cat <<EOF > /etc/systemd/system/ugreen-init-leds.service
-[Unit]
-Description=Init UGREEN LEDs
-After=systemd-modules-load.service
-Requires=systemd-modules-load.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/ugreen-init-leds
-RemainAfterExit=true
-StandardOutput=journal
-
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl enable ugreen-init-leds
+# Power off ata2
+gpioset -c 0 206=1
 ```
 
-## Serial port
-
-The serial port is on J1, an unpopulated 0.1" surface-mount header. The pins are, from the little arrow:
-
-    |>  TX /  RX / GND
-
-The serial port shows up at ``/dev/ttyS0``.
-
-### Enabling a getty using systemd
-
-```
-systemctl enable getty@ttyS0
-systemctl start getty@ttyS0
-```
-
-### Enabling serial console in GRUB
-
-Add the following to ``/etc/default/grub``:
-
-```
-GRUB_CMDLINE_LINUX_DEFAULT="console=ttyS0,115200"
-GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
-GRUB_TERMINAL_INPUT="console serial"
-GRUB_TERMINAL_OUTPUT="gfxterm serial"
-```
+The Ugreen module `ug_sataio_beep` manages this normally.
 
 ## I2C expansion port (RTC?)
 
@@ -184,3 +225,15 @@ On J5 (seems) to be an I2C expansion. The pins are, from the little arrow:
     |>  VCC / GND / CLK / DAT / RST
 
 I manage to burn a trace out by shorting VCC, I didn't want a real time clock anyway.
+
+## Unknown / TODOs
+
+* Spring switch under hatch:
+  * Not connected to IT8613's intrusion alarm
+  * Pressing doesn't trigger any CPU GPIOs
+
+* Fan daemon
+  * Need something to read all temperatures and set fan speed (fan2go, e.g.)
+
+* LED daemon
+  * Something to set LED colour based on drive state, activity.
