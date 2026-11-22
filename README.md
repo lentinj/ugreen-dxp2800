@@ -123,6 +123,13 @@ EOF
 
 By default the fan speed is automatically managed, based on the CPU temperature.
 We need to manually control it based on HDD temp.
+In the repo is a fan control daemon that checks temps for all drives/nvme/coretemp:
+
+```
+ugreen-fand.install.sh
+```
+
+The fan is controlled manually via. sysfs:
 
 ```
 # Manual control
