@@ -471,17 +471,16 @@ class SystemdState:
 BREATH_ON_MS = 1000
 BREATH_OFF_MS = 1000
 
-# Left on the power LED when the daemon exits.
-EXIT_LOOK = (ORANGE, True)
-# systemd state -> (colour, breathe) for the power LED; others are solid green.
+# systemd state -> (colour, breathe) for the power LED. "stopping" is also
+# left on the LED when the daemon exits; "up" is used for any other state.
 STATE_LOOKS = {
     "initializing": (GREEN, True),
     "starting": (GREEN, True),
     "degraded": (ORANGE, False),
     "maintenance": (RED, False),
-    "stopping": EXIT_LOOK,
+    "stopping": (ORANGE, True),
+    "up": (GREEN, False),
 }
-DEFAULT_LOOK = (GREEN, False)
 
 
 class PowerLed:
@@ -510,7 +509,7 @@ class PowerLed:
                 print("POWER: systemd state query working again", flush=True)
             self.query_failed = False
         self.state = state
-        self.set(*STATE_LOOKS.get(state, DEFAULT_LOOK))
+        self.set(*STATE_LOOKS.get(state, STATE_LOOKS["up"]))
 
     def refresh(self) -> None:
         """Re-apply the wanted look; a no-op unless a write had failed."""
@@ -696,7 +695,7 @@ def main() -> int:
             for bay in bays:
                 bay.apply(DiskState.ABSENT)
                 bay.close()
-            power.set(*EXIT_LOOK)
+            power.set(*STATE_LOOKS["stopping"])
             power.systemd.close()
     return 0
 
