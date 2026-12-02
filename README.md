@@ -119,17 +119,29 @@ options it87 force_id=0x8622
 EOF
 ```
 
+You can now monitor temperatures via. sysfs:
+
+```
+$ grep -E . /sys/class/hwmon/hwmon2/{name,temp*_input}
+/sys/class/hwmon/hwmon2/name:it8622
+/sys/class/hwmon/hwmon2/temp1_input:24000
+/sys/class/hwmon/hwmon2/temp2_input:14000
+/sys/class/hwmon/hwmon2/temp3_input:21000
+/sys/class/hwmon/hwmon2/temp4_input:-13000
+```
+
 ### Fan speed control
 
 By default the fan speed is automatically managed, based on the CPU temperature.
 We need to manually control it based on HDD temp.
-In the repo is a fan control daemon that checks temps for all drives/nvme/coretemp:
+In the repo is a fan control daemon that checks temps for NVMe drives, SATA drives & CPU
+and sets fan speed based on the hottest:
 
 ```
 ugreen-fand.install.sh
 ```
 
-The fan is controlled manually via. sysfs:
+The fan can also be controlled manually via. sysfs:
 
 ```
 # Manual control
@@ -178,23 +190,21 @@ it also managed `GPPC_F_16`, probably the power button.
 
 ## LEDs
 
-The LEDs are driven by an I2C device supported by https://github.com/miskcoo/ugreen_leds_controller.
+The LEDs on the front are driven by a custom I2C controller.
+
+The repository includes a pure-python userland daemon/driver that sets the LEDs:
+
+* Power: Systemd status (green - started, orange/red - degraded, blinking - starting/stopping)
+* LAN: USB disk status (green - unmounted, orange - mounted, blinking - activity)
+* Disk 1/2: HDD status (green - unmounted, orange - mounted, blinking - activity)
+
+Install it with:
 
 ```
-cat <<EOF > /etc/modules-load.d/ugreen-i2c.conf
-# Make I2C busses available to userspace
-i2c-dev
-EOF
+./ugreen-ledd.install.sh
 ```
 
-The LEDs are, in order power / netdev / disk1 / disk2:
-
-```
-./ugreen_leds_cli power -on -color 255 255 0
-./ugreen_leds_cli netdev -on -color 0 255 0
-./ugreen_leds_cli disk1 -on -color 0 0 255
-./ugreen_leds_cli disk2 -on -color 255 0 255
-```
+It's based on the work in https://github.com/miskcoo/ugreen_leds_controller, which is more generic than the one here.
 
 ## Speaker
 
@@ -238,9 +248,3 @@ I manage to burn a trace out by shorting VCC, I didn't want a real time clock an
 * Spring switch under hatch:
   * Not connected to IT8613's intrusion alarm
   * Pressing doesn't trigger any CPU GPIOs
-
-* Fan daemon
-  * Need something to read all temperatures and set fan speed (fan2go, e.g.)
-
-* LED daemon
-  * Something to set LED colour based on drive state, activity.
