@@ -31,10 +31,18 @@ for svc in ugreen-diskiomon ugreen-netdevmon-multi ugreen-power-led; do
     fi
 done
 
-if ! dpkg-query -W -f='${Status}' python3-dbus 2>/dev/null \
-        | grep -q 'install ok installed'; then
-    echo "Installing python3-dbus"
-    apt-get install -y python3-dbus
+MISSING=
+for pkg in python3-dbus python3-smbus2; do
+    if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null \
+            | grep -q 'install ok installed'; then
+        MISSING="$MISSING $pkg"
+    fi
+done
+if [ -n "$MISSING" ]; then
+    echo "Installing$MISSING"
+    # Word splitting of the package list is intended.
+    # shellcheck disable=SC2086
+    apt-get install -y $MISSING
 fi
 
 echo "Installing $BIN"

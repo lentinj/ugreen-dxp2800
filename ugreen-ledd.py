@@ -1,14 +1,13 @@
 #!/usr/bin/python3
 """Standalone controller for the LEDs on UGREEN NAS devices (e.g. DXP2800).
 
-Python port of cli/i2c.cpp and cli/ugreen_leds.cpp from
+Python port of cli/ugreen_leds.cpp from
 https://github.com/miskcoo/ugreen_leds_controller. Talks to the LED MCU
-through the Linux i2c-dev interface. Needs dbus-python (python3-dbus).
+through the Linux i2c-dev interface. Needs smbus2 and dbus-python
+(python3-smbus2, python3-dbus).
 Requires i2c-dev to be loaded and write access to the bus's /dev/i2c-* node.
 """
 
-import ctypes
-import fcntl
 import os
 import signal
 import sys
@@ -19,93 +18,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 import dbus
-
-# Constants from <linux/i2c-dev.h> and <linux/i2c.h>
-I2C_SLAVE = 0x0703
-I2C_SLAVE_FORCE = 0x0706
-I2C_SMBUS = 0x0720
-I2C_SMBUS_READ = 1
-I2C_SMBUS_WRITE = 0
-I2C_SMBUS_BYTE_DATA = 2
-I2C_SMBUS_I2C_BLOCK_DATA = 8
-I2C_SMBUS_BLOCK_MAX = 32
-
-
-class _I2cSmbusData(ctypes.Union):
-    # Block layout: length byte, up to BLOCK_MAX payload bytes, one spare for PEC
-    _fields_ = [
-        ("byte", ctypes.c_uint8),
-        ("word", ctypes.c_uint16),
-        ("block", ctypes.c_uint8 * (I2C_SMBUS_BLOCK_MAX + 2)),
-    ]
-
-
-class _I2cSmbusIoctlData(ctypes.Structure):
-    _fields_ = [
-        ("read_write", ctypes.c_uint8),
-        ("command", ctypes.c_uint8),
-        ("size", ctypes.c_uint32),
-        ("data", ctypes.POINTER(_I2cSmbusData)),
-    ]
-
-
-class I2CDevice:
-    """Minimal SMBus access to a single i2c slave via /dev/i2c-N."""
-
-    def __init__(self, path: str, addr: int, force: bool = False):
-        self.path = path
-        self.addr = addr
-        self._fd: Optional[int] = os.open(path, os.O_RDWR)
-        try:
-            # FORCE lets us talk to the chip even if a kernel driver
-            # (e.g. led-ugreen) has already claimed the address.
-            fcntl.ioctl(self._fd, I2C_SLAVE_FORCE if force else I2C_SLAVE, addr)
-        except OSError:
-            self.close()
-            raise
-
-    def close(self) -> None:
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
-    def __del__(self):
-        self.close()
-
-    def _smbus(self, read_write: int, command: int, size: int,
-               data: _I2cSmbusData) -> None:
-        if self._fd is None:
-            raise OSError("i2c device is closed")
-        args = _I2cSmbusIoctlData(read_write=read_write, command=command,
-                                  size=size, data=ctypes.pointer(data))
-        fcntl.ioctl(self._fd, I2C_SMBUS, args)
-
-    def read_block_data(self, command: int, length: int) -> bytes:
-        if not 0 < length <= I2C_SMBUS_BLOCK_MAX:
-            raise ValueError(f"block length must be 1..{I2C_SMBUS_BLOCK_MAX}")
-        data = _I2cSmbusData()
-        data.block[0] = length
-        self._smbus(I2C_SMBUS_READ, command, I2C_SMBUS_I2C_BLOCK_DATA, data)
-        return bytes(data.block[1:length + 1])
-
-    def write_block_data(self, command: int, payload: Sequence[int]) -> None:
-        payload = bytes(payload)[:I2C_SMBUS_BLOCK_MAX]
-        data = _I2cSmbusData()
-        data.block[0] = len(payload)
-        for i, b in enumerate(payload):
-            data.block[i + 1] = b
-        self._smbus(I2C_SMBUS_WRITE, command, I2C_SMBUS_I2C_BLOCK_DATA, data)
-
-    def read_byte_data(self, command: int) -> int:
-        data = _I2cSmbusData()
-        self._smbus(I2C_SMBUS_READ, command, I2C_SMBUS_BYTE_DATA, data)
-        return data.byte
+from smbus2 import SMBus
 
 
 class OpMode(IntEnum):
@@ -170,7 +83,9 @@ class UgreenLeds:
                 raise FileNotFoundError(
                     f"no i2c adapter named '{self.ADAPTER_NAME_PREFIX}*' found "
                     f"under {self.SYSFS_I2C_DEV} (is i2c-dev loaded?)")
-        self._i2c = I2CDevice(device, self.I2C_ADDR, force=force)
+        # force uses I2C_SLAVE_FORCE, to talk to the chip even if a kernel
+        # driver (e.g. led-ugreen) has already claimed the address.
+        self._bus = SMBus(device, force=force)
         # Led -> {"mode"/"colour"/"brightness": last value written}
         self._cache: dict = {}
 
@@ -189,7 +104,7 @@ class UgreenLeds:
         return None
 
     def close(self) -> None:
-        self._i2c.close()
+        self._bus.close()
 
     def __enter__(self):
         return self
@@ -217,8 +132,8 @@ class UgreenLeds:
         """Read an LED's state, or None if it is absent / reply is invalid."""
         led = Led(led)
         try:
-            raw = self._i2c.read_block_data(self._REG_STATUS_BASE + led,
-                                            self._STATUS_LEN)
+            raw = bytes(self._bus.read_i2c_block_data(
+                self.I2C_ADDR, self._REG_STATUS_BASE + led, self._STATUS_LEN))
         except OSError:
             return None
         if len(raw) != self._STATUS_LEN or not self._verify_checksum(raw):
@@ -254,7 +169,7 @@ class UgreenLeds:
             time.sleep(self._PRE_WRITE_DELAY if attempt == 0
                        else self._RETRY_DELAY)
             try:
-                self._i2c.write_block_data(int(led), packet)
+                self._bus.write_i2c_block_data(self.I2C_ADDR, int(led), packet)
                 time.sleep(self._RESULT_DELAY)
                 if self.is_last_modification_successful():
                     return
@@ -315,7 +230,8 @@ class UgreenLeds:
                                   t_on, t_off)
 
     def is_last_modification_successful(self) -> bool:
-        return self._i2c.read_byte_data(self._REG_LAST_RESULT) == 1
+        return self._bus.read_byte_data(self.I2C_ADDR,
+                                        self._REG_LAST_RESULT) == 1
 
     def set_solid(self, led: Led, rgb: tuple, brightness: int = 255) -> None:
         """Switch an LED on with a fixed colour and brightness."""
