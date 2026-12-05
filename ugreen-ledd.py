@@ -395,7 +395,7 @@ STATE_LOOKS = {
     "degraded": (ORANGE, False),
     "maintenance": (RED, False),
     "stopping": (ORANGE, True),
-    "up": (GREEN, False),
+    "running": (GREEN, False),
 }
 
 
@@ -425,7 +425,7 @@ class PowerLed:
                 print("POWER: systemd state query working again", flush=True)
             self.query_failed = False
         self.state = state
-        self.set(*STATE_LOOKS.get(state, STATE_LOOKS["up"]))
+        self.set(*STATE_LOOKS.get(state, STATE_LOOKS["running"]))
 
     def refresh(self) -> None:
         """Re-apply the wanted look; a no-op unless a write had failed."""
