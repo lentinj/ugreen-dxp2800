@@ -219,18 +219,29 @@ The Ugreen module `ug_sataio_beep` manages this normally, but beyond some helper
 
 ## SATA bay enable / disable
 
+The `ugreen-eject` script will, given "ata1" (left) or "ata2" (right)...
+
+* Attempt to unmount the drive if mounted
+* Power drive down
+* Wait for it to be removed & re-inserted
+* Power drive back up again
+
+```
+install -D -m 0755 "ugreen-eject" "/usr/local/sbin/ugreen-eject"
+```
+
 Drive status can be read/set with GPIO pins:
 
 ```sh
-# 299/active --> ata1/left inserted
-# 300/active --> ata2/right inserted
+# 299/active --> ata1 inserted
+# 300/active --> ata2 inserted
 gpioget -c 0 --as-is 299 300
 
 # Power off ata1
-gpioset -c 0 205=1
+gpioset -t 0 -l -c 0 205=0
 
 # Power off ata2
-gpioset -c 0 206=1
+gpioset -t 0 -l -c 0 206=0
 ```
 
 The Ugreen module `ug_sataio_beep` manages this normally.

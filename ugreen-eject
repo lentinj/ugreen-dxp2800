@@ -1,0 +1,54 @@
+#!/bin/sh
+# ugreen-eject: Ready drive for removal
+set -eu
+
+DRIVE=${1-ata1}
+
+if [ "${DRIVE}" = "ata1" ]; then
+    GPIO_POWER=205
+    GPIO_STATE=299
+elif [ "${DRIVE}" = "ata2" ]; then
+    GPIO_POWER=206
+    GPIO_STATE=300
+else
+    echo "Unknown drive ${DRIVE}"
+    exit 1
+fi
+
+cleanup() {
+    echo "Powering on ${DRIVE}"
+    gpioset -t 0 -l -c 0 ${GPIO_POWER}=1
+}
+trap cleanup INT TERM EXIT
+
+# Work out blockdev mapping
+for b in "/sys/block/"*; do
+    if readlink "$b" | grep -q "/${DRIVE}/"; then
+        BLOCKDEV="$(basename "$b")"
+        break
+    fi
+done
+
+# Unmount any partitions mounted
+if [ -n "${BLOCKDEV-}" ]; then
+    for m in $(cat "/proc/mounts" | awk '/^\/dev\/'"${BLOCKDEV}"'/ { print $1 }'); do
+        echo "Unmounting $m"
+        umount $m
+    done
+fi
+
+echo "Powering off ${DRIVE}"
+gpioset -t 0 -l -c 0 ${GPIO_POWER}=0
+
+echo "Waiting for ${DRIVE} to be removed..."
+# NB: We have no GPIO interrupts, so gpiomon is useless
+until gpioget -c 0 --as-is ${GPIO_STATE} | grep -q "=inactive"; do
+  sleep 0.1
+done
+
+echo "Waiting for ${DRIVE} to be inserted.."
+until gpioget -c 0 --as-is ${GPIO_STATE} | grep -q "=active"; do
+  sleep 0.1
+done
+
+sleep 1
