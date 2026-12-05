@@ -322,6 +322,7 @@ def mounted_disks() -> set:
 GREEN = (0, 255, 0)
 ORANGE = (255, 100, 0)
 RED = (255, 0, 0)
+WHITE = (255, 255, 255)
 
 # (LED, label, finder returning the bay's disks). NETDEV is repurposed
 # as a USB storage indicator.
@@ -449,6 +450,7 @@ class DiskState(IntEnum):
     ABSENT = 0
     IDLE = 1
     ACTIVE = 2
+    SHUTDOWN = 3
 
 
 class DiskLed:
@@ -529,6 +531,11 @@ class DiskLed:
         # Called every poll; the controller cache turns repeats into no-ops
         # and re-sends anything whose last write failed.
         try:
+            if state == DiskState.SHUTDOWN:
+                # NB: BIOS doesn't reset color, so previous will get remembered otherwise
+                self.leds.set_rgb(self.led, *(WHITE))
+                self.leds.set_onoff(self.led, False)
+                return
             if state == DiskState.ABSENT:
                 self.leds.set_onoff(self.led, False)
                 return
@@ -609,7 +616,7 @@ def main() -> int:
         finally:
             # Runs on crashes too, so a dead daemon is visible.
             for bay in bays:
-                bay.apply(DiskState.ABSENT)
+                bay.apply(DiskState.SHUTDOWN)
                 bay.close()
             power.set(*STATE_LOOKS["stopping"])
             power.systemd.close()
