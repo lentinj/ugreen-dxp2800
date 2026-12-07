@@ -50,8 +50,8 @@ The serial port shows up at ``/dev/ttyS0``.
 ### Enabling a getty using systemd
 
 ```
-systemctl enable getty@ttyS0
-systemctl start getty@ttyS0
+systemctl enable serial-getty@ttyS0.service
+systemctl start serial-getty@ttyS0.service
 ```
 
 ### Enabling serial console in GRUB
